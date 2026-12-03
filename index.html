@@ -602,7 +602,8 @@ const state = {
   syncTs: 0,
   error: null,
   gridItems: [],
-  lbIndex: 0
+  lbIndex: 0,
+  pending: null   // 首次加载时要跳转的相册 / 搜索词（来自地址栏参数）
 };
 const SORT_LABELS = ['名称 ↑', '名称 ↓', '体积 ↓'];
 
@@ -750,8 +751,42 @@ function makeChip(label, isOn, onClick, opts) {
   return b;
 }
 
+let toastTimer = null;
+function toast(msg) {
+  const t = $('#toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.dataset.show = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.dataset.show = '0'; }, 2600);
+}
+
+/* 相册名 -> 相册对象：支持 风景一、城市/街拍、完整路径，中文自动匹配 */
+function resolveAlbum(v) {
+  if (!v) return null;
+  const raw = String(v).replace(/^\/+|\/+$/g, '');
+  if (!raw) return null;
+  const exact = state.albums.find((a) => a.key === raw);
+  if (exact) return exact;
+  const lower = raw.toLowerCase();
+  const byName = state.albums.filter((a) => a.name.toLowerCase() === lower);
+  if (byName.length) return byName[0];
+  return state.albums.find((a) => a.key.toLowerCase() === lower) || null;
+}
+
+/* 地址栏同步：?album=中文相册名，方便外部引用 */
+function syncUrl(key) {
+  try {
+    const u = new URL(location.href);
+    if (key === null) u.searchParams.delete('album');
+    else u.searchParams.set('album', key);
+    history.replaceState(null, '', u.pathname + u.search + u.hash);
+  } catch (e) {}
+}
+
 function selectAlbum(key) {
   state.cur = key;
+  syncUrl(key);
   render();
   window.scrollTo({ top: $('#secHead').offsetTop - 140, behavior: 'smooth' });
 }
@@ -769,7 +804,7 @@ function renderChips() {
         state.cat = c;
         if (state.cur !== null) {
           const a = state.albums.find((x) => x.key === state.cur);
-          if (!a || a.cat !== c) state.cur = null;
+          if (!a || a.cat !== c) { state.cur = null; syncUrl(null); }
         }
         render();
       }, { cat: true }));
@@ -927,8 +962,19 @@ async function boot(force) {
     }
 
     if (state.cat && !state.cats.includes(state.cat)) state.cat = null;
-    if (prev !== null && prev !== undefined && state.albums.some((a) => a.key === prev)) state.cur = prev;
-    else state.cur = null;
+
+    let target = null;
+    if (state.pending) {
+      const p = state.pending; state.pending = null;
+      if (p.q) { state.q = p.q; $('#q').value = p.q; $('#qClear').style.display = 'flex'; }
+      if (p.album) {
+        const hit = resolveAlbum(p.album);
+        if (hit) { target = hit.key; state.cat = hit.cat || null; }
+        else toast('找不到相册：' + p.album);
+      }
+    }
+    if (target === null && prev !== null && prev !== undefined && state.albums.some((a) => a.key === prev)) target = prev;
+    state.cur = target;
 
     render();
     renderStatus('ok');
@@ -949,6 +995,12 @@ async function boot(force) {
 (function init() {
   initEvents();
   $('#sortLab').textContent = SORT_LABELS[state.sort];
+  try {
+    const p = new URLSearchParams(location.search);
+    const album = p.get('album');
+    const q = p.get('q');
+    if (album || q) state.pending = { album: album || '', q: q || '' };
+  } catch (e) {}
   boot(false);
 })();
 </script>
