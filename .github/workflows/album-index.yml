@@ -1,0 +1,42 @@
+name: Build album index
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mrxc/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  index:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate albums.json
+        run: |
+          python3 - <<'PY'
+          import json, time
+          from pathlib import Path
+          exts = {'.png','.jpg','.jpeg','.gif','.webp','.avif','.bmp','.svg','.tif','.tiff'}
+          files = []
+          root = Path('mrxc')
+          if root.exists():
+              for p in sorted(root.rglob('*')):
+                  if p.is_file() and p.suffix.lower() in exts and not p.name.startswith('.'):
+                      files.append({'p': p.as_posix(), 's': p.stat().st_size})
+          data = {'updated': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'files': files}
+          Path('albums.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+          print(f'{len(files)} images indexed')
+          PY
+      - name: Commit index
+        run: |
+          git config user.name "silong-indexer"
+          git config user.email "actions@users.noreply.github.com"
+          git add albums.json
+          git diff --cached --quiet && echo "no change" && exit 0
+          git commit -m "chore: 更新相册索引 [skip ci]"
+          git push
