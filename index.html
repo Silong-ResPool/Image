@@ -10,7 +10,7 @@
 <style>
 /* ============================================================
    SILONG · IMAGE  —  夜航控制台 / 梦幻紫
-   默认相册 = 所有相册；大分类分区块；区块内按子相册分组
+   默认相册 = 所有相册；大分类分区块；区块内按子相册分块
    ============================================================ */
 :root{
   --bg-0:#06030c; --bg-1:#0b0517; --bg-2:#120a24;
@@ -281,20 +281,26 @@ a{color:inherit;text-decoration:none}
 .g-title{display:flex;align-items:center;font-size:15px;font-weight:600;letter-spacing:.06em;color:#efe8ff}
 .g-title::before{content:'';width:3px;height:14px;border-radius:2px;margin-right:9px;background:linear-gradient(180deg,#a855f7,#38e8ff)}
 .g-meta{font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.08em}
-.album-block{margin-bottom:clamp(20px,2.4vw,30px)}
+.album-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px;align-items:start}
+.album-block{margin-bottom:0;padding:12px 12px 2px;border:1px solid rgba(168,85,247,.12);border-radius:14px;background:linear-gradient(180deg,rgba(23,14,43,.5),rgba(11,6,22,.62))}
 .ab-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .ab-name{font-size:13px;color:#d9ceff;letter-spacing:.04em}
 .ab-count{font-family:var(--mono);font-size:10px;color:#8d82b3}
 .ab-open{margin-left:2px;padding:5px 11px;border-radius:8px;border:1px solid var(--line);background:rgba(168,85,247,.07);font-size:11px;color:#c8bdec;transition:.2s}
 .ab-open:hover{border-color:rgba(168,85,247,.55);background:rgba(168,85,247,.18);color:#fff}
-.grid-inner{column-count:5;column-gap:14px}
+.grid-inner{column-count:2;column-gap:10px}
+.grid.grouped .card{border-radius:10px;margin-bottom:10px}
+.grid.grouped .card .cap{padding:8px 8px 9px;gap:4px}
+.grid.grouped .card .nm{font-size:10.5px}
+.grid.grouped .card .sub{font-size:9px}
 
 /* 响应式 */
-@media (max-width:1240px){.grid{column-count:4}.grid-inner{column-count:4}}
-@media (max-width:960px){.grid{column-count:3}.grid-inner{column-count:3}}
+@media (max-width:1240px){.grid{column-count:4}.album-shelf{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}}
+@media (max-width:960px){.grid{column-count:3}.album-shelf{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}}
 @media (max-width:680px){
   .grid{column-count:2;column-gap:11px}
-  .grid-inner{column-count:2;column-gap:11px}
+  .album-shelf{grid-template-columns:1fr;gap:11px}
+  .grid-inner{column-count:2;column-gap:9px}
   .card{margin-bottom:11px}
   .nav-inner{height:58px;gap:10px}
   .toolbar{top:58px}
@@ -575,6 +581,15 @@ async function viaJsdelivr() {
   if (!Array.isArray(d.files)) throw new Error('jsdelivr parse');
   return pickImages(d.files.map((f) => ({ path: String(f.name || '').replace(/^\/+/, ''), type: 'blob', size: f.size })), CONFIG.root.path);
 }
+/* 相册索引清单：由仓库工作流在每次上传后自动生成，避免接口限流与缓存延迟 */
+async function viaManifest() {
+  const r = await fetch('albums.json?v=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error('manifest ' + r.status);
+  const d = await r.json();
+  if (!Array.isArray(d.files) || !d.files.length) throw new Error('manifest empty');
+  const entries = d.files.map((f) => ({ path: String(f.p || f.path || ''), type: 'blob', size: f.s != null ? f.s : f.size }));
+  return pickImages(entries, CONFIG.root.path);
+}
 function cacheKey() {
   return 'silong.image.v4:' + CONFIG.owner + '/' + CONFIG.repo + '/' + CONFIG.branch + '/' + CONFIG.root.path;
 }
@@ -586,6 +601,7 @@ async function loadFiles(force) {
     } catch (e) {}
   }
   const chain = [
+    () => viaManifest(),
     () => viaGitTree(CONFIG.branch),
     () => viaGitTree('HEAD'),
     () => viaContents(),
@@ -611,20 +627,20 @@ const state = {
   files: [],
   albums: [],
   cats: [],
-  cur: null,     // null = 默认相册（所有相册，按大分类分区块）
-  cat: null,     // 分类筛选（只影响相册标签与分组）
+  cur: null,
+  cat: null,
   q: '',
   sort: 0,
   syncTs: 0,
   error: null,
   gridItems: [],
   lbIndex: 0,
-  pending: null   // 首次加载时要跳转的相册 / 搜索词（来自地址栏参数）
+  pending: null
 };
 const SORT_LABELS = ['名称 ↑', '名称 ↓', '体积 ↓'];
 
 /* ============================================================
-   6. 相册构建：文件夹=相册；第一层=大分类；更深层=子相册
+   6. 相册构建：第一层=大分类；子文件夹=相册；直属图片=散图
    ============================================================ */
 function buildAlbums(files) {
   const map = new Map();
@@ -633,10 +649,12 @@ function buildAlbums(files) {
     const key = f.dir;
     if (!map.has(key)) {
       const segs = key.split('/');
+      const rest = segs.slice(1);
       map.set(key, {
         key,
-        name: segs.length > 1 ? segs.slice(1).join(' / ') : segs[0],
-        cat: segs.length > 1 ? segs[0] : '',
+        name: rest.length ? rest.join(' / ') : '散图',
+        cat: segs[0],
+        implicit: rest.length === 0,
         count: 0,
         size: 0,
         cover: null
@@ -730,7 +748,7 @@ function renderSingle(list) {
   grid.appendChild(frag);
 }
 
-/* 默认相册：按大分类分区块，区块内按子相册分组 */
+/* 默认相册：按大分类分区块，区块内按子相册分组；散图=某分类下直接放的图片 */
 function renderGrouped(list) {
   const grid = $('#grid');
   const ordered = [];
@@ -771,6 +789,7 @@ function renderGrouped(list) {
       head.appendChild(el('span', 'g-meta', g.blocks.length + ' 本相册 · ' + n + ' 张'));
       sec.appendChild(head);
     }
+    const shelf = el('div', 'album-shelf');
     g.blocks.forEach((b) => {
       const block = el('div', 'album-block');
       const ab = el('div', 'ab-head');
@@ -791,8 +810,9 @@ function renderGrouped(list) {
         inner.appendChild(cardNode(f, i));
       });
       block.appendChild(inner);
-      sec.appendChild(block);
+      shelf.appendChild(block);
     });
+    sec.appendChild(shelf);
     grid.appendChild(sec);
   });
   state.gridItems = ordered;
@@ -807,7 +827,7 @@ function renderGrid() {
   const kw = state.q.toLowerCase();
   let list = currentFiles().slice();
   if (kw) {
-    const nameMap = new Map(state.albums.map((a) => [a.key, a.name.toLowerCase()]));
+    const nameMap = new Map(state.albums.map((a) => [a.key, ((a.cat ? a.cat + ' ' : '') + a.name).toLowerCase()]));
     list = list.filter((f) => f.name.toLowerCase().includes(kw) || (f.dir && (nameMap.get(f.dir) || '').includes(kw)));
   }
 
@@ -875,7 +895,6 @@ function resolveAlbum(v) {
   return state.albums.find((a) => a.key.toLowerCase() === lower) || null;
 }
 
-/* 地址栏同步：?album=中文相册名，方便外部引用 */
 function syncUrl(key) {
   try {
     const u = new URL(location.href);
