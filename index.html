@@ -10,7 +10,7 @@
 <style>
 /* ============================================================
    SILONG · IMAGE  —  夜航控制台 / 梦幻紫
-   默认相册 = 全部图片；子文件夹 = 分相册；二级目录 = 分类
+   默认相册 = 所有相册；大分类分区块；区块内按子相册分组
    ============================================================ */
 :root{
   --bg-0:#06030c; --bg-1:#0b0517; --bg-2:#120a24;
@@ -274,11 +274,27 @@ a{color:inherit;text-decoration:none}
 }
 .toast[data-show="1"]{opacity:1;transform:translate(-50%,0)}
 
+/* ---------- 默认相册：大分类分组 ---------- */
+.grid.grouped{column-count:1;column-gap:0}
+.group{margin-bottom:clamp(26px,3vw,40px)}
+.group-head{display:flex;align-items:center;gap:10px;padding-bottom:10px;margin-bottom:16px;border-bottom:1px solid rgba(168,85,247,.18)}
+.g-title{display:flex;align-items:center;font-size:15px;font-weight:600;letter-spacing:.06em;color:#efe8ff}
+.g-title::before{content:'';width:3px;height:14px;border-radius:2px;margin-right:9px;background:linear-gradient(180deg,#a855f7,#38e8ff)}
+.g-meta{font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.08em}
+.album-block{margin-bottom:clamp(20px,2.4vw,30px)}
+.ab-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.ab-name{font-size:13px;color:#d9ceff;letter-spacing:.04em}
+.ab-count{font-family:var(--mono);font-size:10px;color:#8d82b3}
+.ab-open{margin-left:2px;padding:5px 11px;border-radius:8px;border:1px solid var(--line);background:rgba(168,85,247,.07);font-size:11px;color:#c8bdec;transition:.2s}
+.ab-open:hover{border-color:rgba(168,85,247,.55);background:rgba(168,85,247,.18);color:#fff}
+.grid-inner{column-count:5;column-gap:14px}
+
 /* 响应式 */
-@media (max-width:1240px){.grid{column-count:4}}
-@media (max-width:960px){.grid{column-count:3}}
+@media (max-width:1240px){.grid{column-count:4}.grid-inner{column-count:4}}
+@media (max-width:960px){.grid{column-count:3}.grid-inner{column-count:3}}
 @media (max-width:680px){
   .grid{column-count:2;column-gap:11px}
+  .grid-inner{column-count:2;column-gap:11px}
   .card{margin-bottom:11px}
   .nav-inner{height:58px;gap:10px}
   .toolbar{top:58px}
@@ -595,8 +611,8 @@ const state = {
   files: [],
   albums: [],
   cats: [],
-  cur: null,     // null = 默认相册（全部图片）
-  cat: null,     // 分类筛选（只影响相册标签）
+  cur: null,     // null = 默认相册（所有相册，按大分类分区块）
+  cat: null,     // 分类筛选（只影响相册标签与分组）
   q: '',
   sort: 0,
   syncTs: 0,
@@ -608,7 +624,7 @@ const state = {
 const SORT_LABELS = ['名称 ↑', '名称 ↓', '体积 ↓'];
 
 /* ============================================================
-   6. 相册构建：文件夹=相册；二级目录第一层=分类
+   6. 相册构建：文件夹=相册；第一层=大分类；更深层=子相册
    ============================================================ */
 function buildAlbums(files) {
   const map = new Map();
@@ -619,7 +635,7 @@ function buildAlbums(files) {
       const segs = key.split('/');
       map.set(key, {
         key,
-        name: segs[segs.length - 1],
+        name: segs.length > 1 ? segs.slice(1).join(' / ') : segs[0],
         cat: segs.length > 1 ? segs[0] : '',
         count: 0,
         size: 0,
@@ -662,10 +678,131 @@ function currentFiles() {
   return state.files.filter((f) => f.dir === state.cur);
 }
 
+function sortFiles(list) {
+  const arr = list.slice();
+  if (state.sort === 0) arr.sort((a, b) => natural(a.name, b.name));
+  else if (state.sort === 1) arr.sort((a, b) => natural(b.name, a.name));
+  else arr.sort((a, b) => (b.size || 0) - (a.size || 0) || natural(a.name, b.name));
+  return arr;
+}
+
+function cardNode(f, i) {
+  const card = el('figure', 'card');
+  card.dataset.i = String(i);
+  const thumb = el('div', 'thumb');
+  const img = el('img');
+  img.loading = 'lazy'; img.decoding = 'async'; img.alt = f.name;
+  bindImg(img, f.repoPath);
+  thumb.appendChild(img);
+  thumb.appendChild(el('span', 'ext', f.ext || 'img'));
+  card.appendChild(thumb);
+
+  const cap = el('figcaption', 'cap');
+  cap.appendChild(el('span', 'nm', f.name));
+  const sub = el('div', 'sub');
+  sub.appendChild(el('span', 'sz', fmtSize(f.size)));
+  if (f.dir) {
+    const a = state.albums.find((x) => x.key === f.dir);
+    sub.appendChild(el('span', 'dr', a ? a.name : f.dir));
+  }
+  cap.appendChild(sub);
+  card.appendChild(cap);
+  return card;
+}
+
+function emptyPanel(kw) {
+  const grid = $('#grid'), st = $('#stateBox');
+  grid.style.display = 'none'; grid.innerHTML = '';
+  grid.classList.remove('grouped');
+  st.innerHTML = ''; st.style.display = 'block';
+  const p = el('div', 'panel');
+  p.appendChild(el('h3', null, kw ? '没有匹配的图片' : '这里还没有图片'));
+  p.appendChild(el('p', null, kw ? '换个关键词试试。' : '上传图片后刷新，自动生成展示。'));
+  st.appendChild(p);
+}
+
+function renderSingle(list) {
+  const grid = $('#grid');
+  const sorted = sortFiles(list);
+  state.gridItems = sorted;
+  const frag = document.createDocumentFragment();
+  sorted.forEach((f, i) => frag.appendChild(cardNode(f, i)));
+  grid.appendChild(frag);
+}
+
+/* 默认相册：按大分类分区块，区块内按子相册分组 */
+function renderGrouped(list) {
+  const grid = $('#grid');
+  const ordered = [];
+  const albums = state.albums.filter((a) => state.cat === null || a.cat === state.cat);
+  const hasCat = albums.some((a) => a.cat);
+  const flatAlbums = albums.filter((a) => !a.cat);
+
+  const blocksOf = (arr) => arr
+    .map((a) => ({ album: a, files: sortFiles(list.filter((f) => f.dir === a.key)) }))
+    .filter((b) => b.files.length);
+
+  const rootFiles = sortFiles(list.filter((f) => !f.dir));
+  const rootBlock = rootFiles.length ? [{ album: { key: null, name: '根目录图片' }, files: rootFiles }] : [];
+
+  let groups = [];
+  if (hasCat) {
+    const cats = Array.from(new Set(albums.map((a) => a.cat).filter(Boolean))).sort(natural);
+    cats.forEach((c) => {
+      const blocks = blocksOf(albums.filter((a) => a.cat === c));
+      if (blocks.length) groups.push({ title: c, blocks });
+    });
+    const flatBlocks = blocksOf(flatAlbums).concat(rootBlock);
+    if (state.cat === null && flatBlocks.length) groups.push({ title: '未分类', blocks: flatBlocks });
+  } else {
+    const blocks = blocksOf(albums).concat(rootBlock);
+    if (blocks.length) groups.push({ title: '', blocks });
+  }
+
+  if (!groups.length) { emptyPanel(state.q); state.gridItems = []; return; }
+
+  grid.classList.add('grouped');
+  groups.forEach((g) => {
+    const sec = el('section', 'group');
+    if (g.title) {
+      const head = el('div', 'group-head');
+      head.appendChild(el('span', 'g-title', g.title));
+      const n = g.blocks.reduce((s, b) => s + b.files.length, 0);
+      head.appendChild(el('span', 'g-meta', g.blocks.length + ' 本相册 · ' + n + ' 张'));
+      sec.appendChild(head);
+    }
+    g.blocks.forEach((b) => {
+      const block = el('div', 'album-block');
+      const ab = el('div', 'ab-head');
+      ab.appendChild(el('span', 'ab-name', b.album.name));
+      ab.appendChild(el('span', 'ab-count', b.files.length + ' 张'));
+      if (b.album.key) {
+        const btn = el('button', 'ab-open', '进入相册');
+        btn.type = 'button';
+        btn.addEventListener('click', () => selectAlbum(b.album.key));
+        ab.appendChild(btn);
+      }
+      block.appendChild(ab);
+
+      const inner = el('div', 'grid-inner');
+      b.files.forEach((f) => {
+        const i = ordered.length;
+        ordered.push(f);
+        inner.appendChild(cardNode(f, i));
+      });
+      block.appendChild(inner);
+      sec.appendChild(block);
+    });
+    grid.appendChild(sec);
+  });
+  state.gridItems = ordered;
+}
+
 function renderGrid() {
   const grid = $('#grid'); const st = $('#stateBox');
   st.innerHTML = ''; st.style.display = 'none';
   grid.style.display = ''; grid.innerHTML = '';
+  grid.classList.remove('grouped');
 
   const kw = state.q.toLowerCase();
   let list = currentFiles().slice();
@@ -673,52 +810,16 @@ function renderGrid() {
     const nameMap = new Map(state.albums.map((a) => [a.key, a.name.toLowerCase()]));
     list = list.filter((f) => f.name.toLowerCase().includes(kw) || (f.dir && (nameMap.get(f.dir) || '').includes(kw)));
   }
-  if (state.sort === 0) list.sort((a, b) => natural(a.name, b.name));
-  else if (state.sort === 1) list.sort((a, b) => natural(b.name, a.name));
-  else list.sort((a, b) => (b.size || 0) - (a.size || 0) || natural(a.name, b.name));
-
-  state.gridItems = list;
 
   const curAlbum = state.cur === null ? null : state.albums.find((a) => a.key === state.cur);
   $('#secLabel').textContent = state.cur === null ? '默认相册 · 全部图片' : '相册 · ' + ((curAlbum && curAlbum.name) || state.cur);
   $('#crumbAlbum').textContent = state.cur === null ? '默认相册' : ((curAlbum && curAlbum.name) || state.cur);
   $('#secCount').textContent = list.length + ' / ' + currentFiles().length + ' IMAGES';
 
-  if (!list.length) {
-    grid.style.display = 'none';
-    st.style.display = 'block';
-    const p = el('div', 'panel');
-    p.appendChild(el('h3', null, kw ? '没有匹配的图片' : '这里还没有图片'));
-    p.appendChild(el('p', null, kw ? '换个关键词试试。' : '上传图片后刷新，自动生成展示。'));
-    st.appendChild(p);
-    return;
-  }
+  if (!list.length) { state.gridItems = []; emptyPanel(kw); return; }
 
-  const frag = document.createDocumentFragment();
-  list.forEach((f, i) => {
-    const card = el('figure', 'card');
-    card.dataset.i = String(i);
-    const thumb = el('div', 'thumb');
-    const img = el('img');
-    img.loading = 'lazy'; img.decoding = 'async'; img.alt = f.name;
-    bindImg(img, f.repoPath);
-    thumb.appendChild(img);
-    thumb.appendChild(el('span', 'ext', f.ext || 'img'));
-    card.appendChild(thumb);
-
-    const cap = el('figcaption', 'cap');
-    cap.appendChild(el('span', 'nm', f.name));
-    const sub = el('div', 'sub');
-    sub.appendChild(el('span', 'sz', fmtSize(f.size)));
-    if (f.dir) {
-      const a = state.albums.find((x) => x.key === f.dir);
-      sub.appendChild(el('span', 'dr', a ? a.name : f.dir));
-    }
-    cap.appendChild(sub);
-    card.appendChild(cap);
-    frag.appendChild(card);
-  });
-  grid.appendChild(frag);
+  if (state.cur === null) renderGrouped(list);
+  else renderSingle(list);
 }
 
 function render() {
@@ -761,7 +862,7 @@ function toast(msg) {
   toastTimer = setTimeout(() => { t.dataset.show = '0'; }, 2600);
 }
 
-/* 相册名 -> 相册对象：支持 风景一、城市/街拍、完整路径，中文自动匹配 */
+/* 相册名 -> 相册对象：支持 雪山、风景/雪山、完整路径，中文自动匹配 */
 function resolveAlbum(v) {
   if (!v) return null;
   const raw = String(v).replace(/^\/+|\/+$/g, '');
@@ -823,7 +924,6 @@ function renderChips() {
     });
 }
 
-/* 空 / 错误 */
 function renderEmptyState() {
   const grid = $('#grid'), st = $('#stateBox');
   grid.style.display = 'none'; grid.innerHTML = '';
